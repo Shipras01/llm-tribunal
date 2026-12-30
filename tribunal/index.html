@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Tribunal</title>
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0c0f1e;--card:#141828;--line:#272d47;--ink:#eef0f7;--mute:#9aa0b8;--teal:#4ea591;--on:#08130f;--red:#e58195;--amber:#dcb25e}
+:root[data-theme=light]{color-scheme:light;--bg:#f5f7fa;--card:#fff;--line:#dce0ea;--ink:#171b2c;--mute:#5d6379;--teal:#23715f;--on:#fff;--red:#b02e4c;--amber:#8a6100}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 'Source Sans 3',system-ui,sans-serif;display:flex;min-height:100vh}
+aside{width:240px;flex:none;border-right:1px solid var(--line);padding:28px 20px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}
+aside strong{font-size:1.5rem;margin-bottom:24px}
+aside a{color:var(--ink);text-decoration:none;padding:8px 0}aside a:hover{color:var(--teal)}
+#theme{margin-top:auto}
+main{flex:1;min-width:0;padding:48px 6vw;max-width:980px}
+h1{font-size:2.4rem;margin:0}.sub{color:var(--mute)}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:30px;padding:10px 18px}
+button{cursor:pointer;font-weight:600}
+#go{background:var(--teal);color:var(--on);border-color:var(--teal)}button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+form,.examples,#steps{display:flex;gap:10px;flex-wrap:wrap}
+#claim{flex:1;min-width:220px}.examples{margin-top:12px}.examples button{font-weight:400;font-size:.9rem;padding:4px 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 24px;margin-top:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.card h3{margin:0 0 6px;color:var(--teal)}.against h3{color:var(--red)}
+#steps{list-style:none;padding:16px 0 0;border-top:1px solid var(--line);color:var(--mute);gap:28px;white-space:normal}
+#steps li::before{content:"○ "}#steps .now{color:var(--teal);font-weight:700}#steps .now::before{content:"◉ "}
+#word{font-size:2rem;font-weight:700}.TRUE{color:var(--teal)}.FALSE{color:var(--red)}.UNPROVEN{color:var(--amber)}
+section{margin-top:56px;scroll-margin-top:20px}
+@media (max-width:700px){body{display:block}aside{position:static;width:auto;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:16px;border-right:0;border-bottom:1px solid var(--line);padding:16px}aside strong{margin:0;width:100%}#theme{margin:0}}
+</style>
+</head>
+<body>
+<aside>
+<strong>⚖️ Tribunal</strong>
+<a href="#court">Courtroom</a><a href="#how">How it works</a><a href="#about">About</a>
+<button id="theme" type="button"></button>
+</aside>
+<main>
+<div id="court">
+<h1>Courtroom</h1>
+<p class="sub">Put a claim on trial. Hear both sides, then the verdict.</p>
+<form id="f">
+<input id="claim" required minlength="3" maxlength="500" placeholder="Type a claim" aria-label="Claim">
+<select id="rounds" aria-label="Rounds"><option value="1">1 round</option><option value="2" selected>2 rounds</option><option value="3">3 rounds</option></select>
+<button id="go">Start trial</button>
+</form>
+<div class="examples">
+<button type="button">Remote work beats office work</button>
+<button type="button">Tabs are better than spaces</button>
+<button type="button">AI will replace junior developers</button>
+</div>
+<div class="card" id="case" hidden>
+<strong id="title"></strong>
+<div id="status" role="status"></div>
+<ul id="steps"><li>Filed</li><li>In debate</li><li>Verdict</li></ul>
+</div>
+<div id="verdict" class="card" hidden></div>
+<div id="turns"></div>
+</div>
+<section id="how"><h2>How it works</h2>
+<p>You file a claim. One AI argues it is true, another argues it is false, and an AI judge rules true, false or unproven.</p></section>
+<section id="about"><h2>About</h2>
+<p class="sub">Built with Python, FastAPI and a large language model. It does not search the web, so verdicts can be wrong.</p></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const root = document.documentElement;
+function setTheme(t) {
+  root.dataset.theme = t;
+  $("theme").textContent = t === "dark" ? "☀️ Day mode" : "🌙 Night mode";
+}
+let saved;
+try { saved = localStorage.getItem("theme"); } catch {}
+setTheme(saved || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+$("theme").onclick = () => {
+  const t = root.dataset.theme === "dark" ? "light" : "dark";
+  setTheme(t);
+  try { localStorage.setItem("theme", t); } catch {}
+};
+document.querySelectorAll(".examples button").forEach(b => b.onclick = () => {
+  $("claim").value = b.textContent;
+  $("claim").focus();
+});
+const step = n => [...$("steps").children].forEach((li, i) => li.className = i === n ? "now" : "");
+function add(parent, tag, text, cls = "") {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  el.className = cls;
+  parent.append(el);
+  return el;
+}
+$("f").onsubmit = async e => {
+  e.preventDefault();
+  $("go").disabled = true;
+  $("turns").replaceChildren();
+  $("verdict").replaceChildren();
+  $("verdict").hidden = true;
+  $("case").hidden = false;
+  $("title").textContent = $("claim").value;
+  $("status").textContent = "Court is in session. This can take a minute.";
+  step(1);
+  try {
+    const r = await fetch("/trial", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({claim: $("claim").value, rounds: +$("rounds").value})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Check your claim and try again.");
+    const v = $("verdict");
+    add(v, "div", d.verdict, d.verdict).id = "word";
+    add(v, "p", "Judge's confidence: " + d.confidence + "%", "sub");
+    add(v, "p", d.reasoning);
+    if (d.weakest_argument) add(v, "p", "Weakest argument: " + d.weakest_argument, "sub");
+    v.hidden = false;
+    for (const t of d.transcript) {
+      const against = t.role === "Prosecutor";
+      const card = add($("turns"), "div", "", against ? "card against" : "card");
+      add(card, "h3", against ? "Prosecutor says false" : "Defender says true");
+      add(card, "div", t.text);
+    }
+    $("status").textContent = "The court has ruled.";
+    step(2);
+  } catch (err) {
+    $("status").textContent = "The trial stopped. " + err.message;
+    step(0);
+  }
+  $("go").disabled = false;
+};
+</script>
+</body>
+</html>
